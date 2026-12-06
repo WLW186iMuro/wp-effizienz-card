@@ -10,7 +10,7 @@
  *            emitter_exponent: 1.1   (statt emitter: Wärmeabgabe-Exponent selbst setzen, FBH 1.1, Heizkörper ca. 1.3)
  *            heizgrenze: legacy   (altes Verhalten bis 3.3.0: eine Heizgrenze für Gebäude und WP)
  */
-const WPS_VERSION = "3.9.4";
+const WPS_VERSION = "3.10.0-beta.1";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -173,22 +173,26 @@ function wpsModCalib(Ta, model) {
 }
 
 /* PC0-Durchfluss (Heizen) aus der Pumpenmodulation – identisch mit dem Helfer „WP Primärkreis Durchfluss berechnet“
-   (Stand 25.11.2026): unten proportional, oben die bewährte Gerade: max(min(18,6 × %, 126 + 15,9 × %), −486 + 23,9 × %).
-   Übergang bei 46,7 % ohne Sprung, Knick bei ca. 77 %. Werte: 35 % 651, 41 % 763, 47 % 873, 50 % 921 l/h.
-   Unten bestätigt durch die Wärmebilanz hppower/(TC1−TC0) (am Sensor kalibriert, Faktor 0,925) und die Beimischung im Puffer
-   (35 % ca. 637–670, 41 % ca. 760, 47 % ≥ 860 l/h); oben durch pc0flow-Messwerte im Heizbetrieb 46–85 % (99 + 16,5 × %, ±17 l/h).
+   (Stand 06.12.2026): unter 44,5 % proportional 18,0 × %, ab 44,5 % max(126 + 15,9 × %, −486 + 23,9 × %).
+   Werte: 30 % 540, 35 % 630, 41 % 738, 44 % 792, 45 % 842, 47 % 873, 50 % 921, 55 % 1000 l/h.
+   Grundlage 21.11.–06.12.2026 (ca. 1900 ruhige Heiz-Abschnitte): Wärmebilanz hppower/(TC1−TC0) (Faktor 0,925) und
+   Wärmebilanz über die Heizkreis-Fühler PC1 × (VL−RL)/(TC1−TC0), beide oben am pc0flow-Messwert abgeglichen; oben pc0flow-Messwerte
+   im Heizbetrieb 46–85 % (99 + 16,5 × %). Zwischen 44 und 45 % springt der gemessene Durchfluss um ca. 50 l/h (Ursache unklar,
+   evtl. unvollständige Entkopplung im Pendelpuffer bei höherem PC1-Druck). Mittlere Abweichung ca. 1,6 % (vorher 2,3 %).
    Gilt unabhängig von der Außentemperatur; die Außentemperatur bestimmt nur die Mindestmodulation (Regler pc0modmin / pc0modwarm).
-   Frühere Fassungen: 747 + 3,5 × %, 722 + 3,5 × %, 610 + 6,2 × % bis 50 %, 21,08 × % unter 41 %, zuletzt durchgehend
-   126 + 15,9 × % (unter 45 % um 3–6 % zu hoch). */
+   Frühere Fassungen: max(min(18,6 × %, 126 + 15,9 × %), −486 + 23,9 × %) (25.11.–06.12., unter 44 % 3–6 % zu hoch),
+   126 + 15,9 × %, 21,08 × % unter 41 %, 610 + 6,2 × % bis 50 %, 722 + 3,5 × %, 747 + 3,5 × %. */
+const WPS_PC0_STEP = 44.5;
 function wpsPc0Flow(mod) {
   if (!(mod > 0)) return 0;
-  return Math.max(Math.min(18.6 * mod, 126 + 15.9 * mod), -486 + 23.9 * mod);
+  return mod < WPS_PC0_STEP ? 18.0 * mod : Math.max(126 + 15.9 * mod, -486 + 23.9 * mod);
 }
-/* Umkehrung: Modulation zu einem Durchfluss (l/h) */
+/* Umkehrung: Modulation zu einem Durchfluss (l/h); Durchflüsse im Sprung bei 44,5 % ergeben 44,5 % */
 function wpsPc0Mod(flow) {
   if (!(flow > 0)) return 0;
-  const p = flow / 18.6, a = (flow - 126) / 15.9, b = (flow + 486) / 23.9;
-  return wpsClamp(Math.max(p, Math.min(a, b)), 0, 100);
+  if (flow < 18.0 * WPS_PC0_STEP) return wpsClamp(flow / 18.0, 0, 100);
+  const a = (flow - 126) / 15.9, b = (flow + 486) / 23.9;
+  return wpsClamp(Math.max(WPS_PC0_STEP, Math.min(a, b)), 0, 100);
 }
 
 /* Gesamtzustand für eine Außentemperatur. p.pc0Live (l/h) ersetzt den gerechneten PC0-Durchfluss.
@@ -273,7 +277,7 @@ const WPS_CONTROLS = [
   ["offs", "Temperaturanhebung", -5, 5, 1, 0, "K", "Einstellungen"],
   ["minflow", "Min. Vorlauftemperatur", 15, 30, 1, 0, "°C", "Einstellungen"],
   ["limit", "Heizgrenze", 10, 20, 1, 0, "°C", "Einstellungen"],
-  ["spread", "Spreizung TC3–TC0", 2, 10, 0.5, 1, "K", "Einstellungen"],
+  ["spread", "Spreizung TC1–TC0", 2, 10, 0.5, 1, "K", "Einstellungen"],
   ["pressure", "Pumpensolldruck PC1", 150, 750, 50, 0, "mbar", "Einstellungen"],
 ];
 const WPS_TUNE = ["vl20", "vlNat", "rsoll", "offs", "minflow", "limit", "spread", "pressure"];
@@ -304,7 +308,7 @@ const WPS_SYNC = { ta: "outdoor", nat: "s_nat", vl20: "s_vl20", vlNat: "s_vlNat"
 const WPS_ENT_LABELS = {
   outdoor: "Außentemperatur (gedämpft)", tl2: "Außenlufteintritt TL2", s_nat: "Normaußentemperatur", s_vl20: "Fußpunkt",
   s_vlNat: "Auslegungstemperatur", s_rsoll: "Raumsoll (gewählte Raumtemperatur)", s_offs: "Temperaturanhebung",
-  s_minflow: "Min. Vorlauftemperatur", s_limit: "Heizgrenze (Sommertemperatur)", s_spread: "Spreizung TC3/TC0", s_pressure: "Pumpensolldruck PC1",
+  s_minflow: "Min. Vorlauftemperatur", s_limit: "Heizgrenze (Sommertemperatur)", s_spread: "Spreizung TC1–TC0", s_pressure: "Pumpensolldruck PC1",
   pumpmod: "Modulation PC0 (live)", activity: "Kompressoraktivität", hppower: "Heizleistung Kompressor (gemessen)", hpcurrpower: "Elektrische Leistung Kompressor (gemessen)",
   pc1flow: "Durchfluss PC1 (gemessen)", target: "Berechnete Vorlauftemperatur HK1",
 };
@@ -788,10 +792,10 @@ class WpSimulatorCard extends HTMLElement {
           <span>Verdichter (Anteil an Max.-Leistung)</span><span id="k-mod"></span>
           <span>Vorlauf eingestellt / benötigt</span><span id="k-vl"></span>
           <span>Vorlauf-Soll Anlage (EMS-ESP)</span><span id="k-tgt"></span>
-          <span>TC3 (Verflüssiger)</span><span id="k-tc3"></span>
+          <span>TC1 (Vorlauf WP)</span><span id="k-tc3"></span>
           <span>PC0 Durchfluss / Modulation</span><span id="k-pc0"></span>
           <span>PC1 Durchfluss</span><span id="k-pc1"></span>
-          <span>Spreizung TC3–TC0 (Ergebnis)</span><span id="k-spr"></span>
+          <span>Spreizung TC1–TC0 (Ergebnis)</span><span id="k-spr"></span>
         </div>
         <div class="cov"><i id="k-covbar"></i></div>
         <div class="covtxt" id="k-cov"></div>
@@ -805,7 +809,8 @@ class WpSimulatorCard extends HTMLElement {
           „Raumtemperatur (real gewünscht)“ gilt nur für die Wärmeabgabe der Heizflächen; sie wird so gerechnet, dass der Vorlauf der Anlage bei NAT genau die Heizlast deckt. Heizflächen: Standard ist Fußbodenheizung; für Heizkörper oder gemischte Anlagen in der Kartenkonfiguration <i>emitter: radiator</i> bzw. <i>emitter: mixed</i> eintragen (Exponent der Wärmeabgabe 1,3 bzw. 1,2 statt 1,1).
           Die Außentemperatur folgt der gedämpften Außentemperatur aus EMS-ESP; verschiebst du den Regler, bleibt dein Wert bis „Aus EMS-ESP laden“.
           PC0-Mindestmodulation: Die Simulation nimmt den Regler, der zur eingestellten Außentemperatur passt (fett, der andere ist ausgegraut). Den Live-Wert aus EMS-ESP übernimmt die Karte im Heizbetrieb in den Regler, der zur echten Lufttemperatur TL2 passt (unter 4 °C bzw. ab 5 °C; dazwischen schaltet die WP um, dort wird nichts übernommen).
-          PC0-Durchfluss: im Heizbetrieb bei aktueller Außentemperatur aus der Live-Modulation der Pumpe, sonst aus dem Regler; Formel im Heizbetrieb: max(min(18,6 × %, 126 + 15,9 × %), −486 + 23,9 × %), z. B. 651 l/h bei 35 %, 763 l/h bei 41 %, 873 l/h bei 47 %, 921 l/h bei 50 % (Stand 25.11.2026).
+          PC0-Durchfluss: im Heizbetrieb bei aktueller Außentemperatur aus der Live-Modulation der Pumpe, sonst aus dem Regler; Formel im Heizbetrieb: unter 44,5 % 18,0 × %, darüber max(126 + 15,9 × %, −486 + 23,9 × %), z. B. 630 l/h bei 35 %, 738 l/h bei 41 %, 842 l/h bei 45 %, 873 l/h bei 47 %, 921 l/h bei 50 % (Stand 06.12.2026).
+          Spreizung: Die WP regelt PC0 auf die Spreizung TC1–TC0 (Wärmeträgervorlauf minus Rücklauf). In der Anlage heißt der Sollwert „Temp.diff. TC3/TC0 Heizen“, geregelt wird aber auf TC1 (geprüft 05.12.2026: Soll 3,5 K ergibt TC1–TC0 = 3,5 K). TC3 (Verflüssiger) zeigt im Heizbetrieb 0,3–0,5 K weniger.
           Ein Bestwert zählt nur, wenn die Heizlast zu mindestens 98 % gedeckt ist. „Als Standard speichern“ merkt sich die Reglerstellung in diesem Browser.
           Kennwerte laut Buderus-Planungsunterlage 2024/04. Das Profil 7 kW (WLW-7 MB AR) ist an einer Anlage geprüft, die anderen Größen sind aus den Datenblattwerten abgeleitet (Pumpenkennlinie PC0 und Verluste gelten für die 7-kW-Anlage). Unter der Mindestleistung taktet die WP; Taktverluste nach EN 14825 sind eingerechnet.</details>
         <div class="credit">Dieser Rechner basiert auf dem Simulator von <a href="https://bosch-buderus-wp.github.io/" target="_blank" rel="noopener noreferrer">Matthias Röckl (bosch-buderus-wp.github.io)</a> und wurde für diese Karte angepasst: eingebunden in Home Assistant mit Live-Werten aus EMS-ESP und um die Wärmeabgabe der Fußbodenheizung sowie das Takten unter der Mindestleistung erweitert.</div>
@@ -1101,7 +1106,7 @@ class WpSimulatorCard extends HTMLElement {
       ${pipe(`M229 62 H${382 + d} V82`, col(s.TC3), wPrim, s.pc0)}
       ${pipe(`M${382 + d} 224 V244 H229`, col(s.TC0), wPrim, s.pc0)}
       <text class="dsec" x="${X(306)}" y="158" text-anchor="middle">Primärkreis</text>
-      <text class="dlbl" x="${X(306)}" y="32" text-anchor="middle">TC3: ${wpsFmt(s.TC3, 1)} °C</text>
+      <text class="dlbl" x="${X(306)}" y="32" text-anchor="middle">TC1: ${wpsFmt(s.TC3, 1)} °C</text>
       <text class="dlbl" x="${X(306)}" y="48" text-anchor="middle">PC0: ${wpsFmt(s.pc0, 0)} l/h (${wpsFmt(s.pc0mod, 0)} %)${s.pc0live ? " · live" : ""}</text>
       <text class="dlbl" x="${X(306)}" y="268" text-anchor="middle">TC0: ${wpsFmt(s.TC0, 1)} °C</text>
 
