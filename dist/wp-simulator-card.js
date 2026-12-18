@@ -10,7 +10,7 @@
  *            emitter_exponent: 1.1   (statt emitter: Wärmeabgabe-Exponent selbst setzen, FBH 1.1, Heizkörper ca. 1.3)
  *            heizgrenze: legacy   (altes Verhalten bis 3.3.0: eine Heizgrenze für Gebäude und WP)
  */
-const WPS_VERSION = "3.10.0-beta.3";
+const WPS_VERSION = "3.10.0-beta.4";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -173,32 +173,26 @@ function wpsModCalib(Ta, model) {
 }
 
 /* PC0-Durchfluss (Heizen) aus der Pumpenmodulation – identisch mit dem Helfer „WP Primärkreis Durchfluss berechnet“
-   (Stand 09.12.2026): unter 44,5 % max(18,0 × %, min(568 + 46,5 × (% − 30), max(720, 300 + 11,5 × %))),
-   ab 44,5 % max(126 + 15,9 × %, −486 + 23,9 × %).
-   Werte: 30 % 568, 32 % 661, 33 % 708, 35 % 720, 38 % 737, 40 % 760, 42 % 783, 44 % 806, 45 % 842, 50 % 921, 55 % 1000 l/h.
-   Grundlage 05.–08.12.2026 (488 ruhige 5-min-Werte, Spreizung 3,0–4,5 K): Wärmebilanz PC1 × (VL−RL)/(TC1−TC0) × 1,073
-   (Faktor aus pc0flow-Messwerten 48–70 %, n = 69). Die vorherige Formel lag unter 44,5 % 5–9 % zu tief. Bestätigt am 08.12.
-   bei 49,5 %: Messung 909, Bilanz × 1,075 919, Formel 913 l/h – dabei zeigte die Beimischung im Puffer ≈ 0, obwohl PC0 ≈ 1,1 × PC1;
-   die Beimischungs-Referenz ist also verzerrt und wird nicht mehr verwendet.
-   Frühere Fassungen: max(18,0 × %, min(680, 558 + 61 × (% − 31))) (07.–09.12.), 18,0 × % (06.–07.12.),
-   max(min(18,6 × %, 126 + 15,9 × %), −486 + 23,9 × %) (25.11.–06.12.), 126 + 15,9 × %, 21,08 × % unter 41 %, 610 + 6,2 × % bis 50 %,
-   722 + 3,5 × %, 747 + 3,5 × %. Die Außentemperatur bestimmt nur die Mindestmodulation (Regler pc0modmin / pc0modwarm). */
-const WPS_PC0_STEP = 44.5;
+   (Stand 18.12.2026): 17,0 × % über den ganzen Bereich – der Durchfluss ist proportional zur Drehzahl (Affinitätsgesetz,
+   Pumpe Grundfos UPM4 LIN 25-75, die Kennlinien reichen bis fast null Förderhöhe).
+   Werte: 25 % 425, 30 % 510, 35 % 595, 40 % 680, 45 % 765, 50 % 850, 100 % 1700 l/h.
+   Grundlage 16.–18.12.2026 (203 ruhige 5-min-Werte, PC0 29–32 %): Abstand TC1 − HK-Vorlauf ohne Beimischung 0,40 K
+   (PC1 440–510 l/h), Beimischung setzt ab PC1 ≈ 530 l/h ein → PC0 bei 30 % ≈ 505–530 l/h; Wärmebilanz ohne Beimischung
+   500–524 l/h; pc0flow 50–51 % auf die PC1-Skala umgerechnet (÷ 1,073) ≈ 16,8–17,0 × %. Bezug ist der PC1-Wert der WP;
+   pc0flow (Pumpenschätzung, erst ab ca. 900 l/h) liegt ca. 7 % darüber.
+   Frühere Fassungen: max(18,0 × %, min(568 + 46,5 × (% − 30), max(720, 300 + 11,5 × %))) unter 44,5 %, darüber
+   max(126 + 15,9 × %, −486 + 23,9 × %) (09.–18.12., lag bei 30–45 % 5–15 % zu hoch), max(18,0 × %, min(680, 558 + 61 × (% − 31)))
+   (07.–09.12.), 18,0 × % (06.–07.12.), max(min(18,6 × %, 126 + 15,9 × %), −486 + 23,9 × %) (25.11.–06.12.).
+   Die Außentemperatur bestimmt nur die Mindestmodulation (Regler pc0modmin / pc0modwarm). */
+const WPS_PC0_K = 17.0;
 function wpsPc0Flow(mod) {
   if (!(mod > 0)) return 0;
-  return mod < WPS_PC0_STEP ? Math.max(18.0 * mod, Math.min(568 + 46.5 * (mod - 30), Math.max(720, 300 + 11.5 * mod))) : Math.max(126 + 15.9 * mod, -486 + 23.9 * mod);
+  return WPS_PC0_K * mod;
 }
-/* Umkehrung: Modulation zu einem Durchfluss (l/h); Durchflüsse im Sprung bei 44,5 % ergeben 44,5 % */
+/* Umkehrung: Modulation zu einem Durchfluss (l/h) */
 function wpsPc0Mod(flow) {
   if (!(flow > 0)) return 0;
-  /* unter 44,5 %: kleinste Modulation, die den Durchfluss liefert (Kennlinie steigt monoton, Bisektion) */
-  if (flow <= wpsPc0Flow(WPS_PC0_STEP - 1e-6)) {
-    let lo = 0, hi = WPS_PC0_STEP;
-    for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (wpsPc0Flow(mid) >= flow) hi = mid; else lo = mid; }
-    return wpsClamp(hi, 0, 100);
-  }
-  const a = (flow - 126) / 15.9, b = (flow + 486) / 23.9;
-  return wpsClamp(Math.max(WPS_PC0_STEP, Math.min(a, b)), 0, 100);
+  return wpsClamp(flow / WPS_PC0_K, 0, 100);
 }
 
 /* Gesamtzustand für eine Außentemperatur. p.pc0Live (l/h) ersetzt den gerechneten PC0-Durchfluss.
@@ -815,7 +809,7 @@ class WpSimulatorCard extends HTMLElement {
           „Raumtemperatur (real gewünscht)“ gilt nur für die Wärmeabgabe der Heizflächen; sie wird so gerechnet, dass der Vorlauf der Anlage bei NAT genau die Heizlast deckt. Heizflächen: Standard ist Fußbodenheizung; für Heizkörper oder gemischte Anlagen in der Kartenkonfiguration <i>emitter: radiator</i> bzw. <i>emitter: mixed</i> eintragen (Exponent der Wärmeabgabe 1,3 bzw. 1,2 statt 1,1).
           Die Außentemperatur folgt der gedämpften Außentemperatur aus EMS-ESP; verschiebst du den Regler, bleibt dein Wert bis „Aus EMS-ESP laden“.
           PC0-Mindestmodulation: Die Simulation nimmt den Regler, der zur eingestellten Außentemperatur passt (fett, der andere ist ausgegraut). Den Live-Wert aus EMS-ESP übernimmt die Karte im Heizbetrieb in den Regler, der zur echten Lufttemperatur TL2 passt (unter 4 °C bzw. ab 5 °C; dazwischen schaltet die WP um, dort wird nichts übernommen).
-          PC0-Durchfluss: im Heizbetrieb bei aktueller Außentemperatur aus der Live-Modulation der Pumpe, sonst aus dem Regler; Formel im Heizbetrieb: unter 44,5 % max(18,0 × %, min(568 + 46,5 × (% − 30), max(720, 300 + 11,5 × %))), darüber max(126 + 15,9 × %, −486 + 23,9 × %), z. B. 568 l/h bei 30 %, 720 l/h bei 35 %, 760 l/h bei 40 %, 842 l/h bei 45 %, 921 l/h bei 50 % (Stand 09.12.2026).
+          PC0-Durchfluss: im Heizbetrieb bei aktueller Außentemperatur aus der Live-Modulation der Pumpe, sonst aus dem Regler; Formel im Heizbetrieb: 17,0 × % (Durchfluss proportional zur Drehzahl), z. B. 510 l/h bei 30 %, 595 l/h bei 35 %, 680 l/h bei 40 %, 765 l/h bei 45 %, 850 l/h bei 50 % (Stand 18.12.2026).
           Spreizung: Die WP regelt PC0 auf die Spreizung TC1–TC0 (Wärmeträgervorlauf minus Rücklauf). In der Anlage heißt der Sollwert „Temp.diff. TC3/TC0 Heizen“, geregelt wird aber auf TC1 (geprüft 05.12.2026: Soll 3,5 K ergibt TC1–TC0 = 3,5 K). TC3 (Verflüssiger) zeigt im Heizbetrieb 0,3–0,5 K weniger.
           Ein Bestwert zählt nur, wenn die Heizlast zu mindestens 98 % gedeckt ist. „Als Standard speichern“ merkt sich die Reglerstellung in diesem Browser.
           Kennwerte laut Buderus-Planungsunterlage 2024/04. Das Profil 7 kW (WLW-7 MB AR) ist an einer Anlage geprüft, die anderen Größen sind aus den Datenblattwerten abgeleitet (Pumpenkennlinie PC0 und Verluste gelten für die 7-kW-Anlage). Unter der Mindestleistung taktet die WP; Taktverluste nach EN 14825 sind eingerechnet.</details>
