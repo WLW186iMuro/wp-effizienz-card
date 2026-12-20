@@ -10,7 +10,7 @@
  *            emitter_exponent: 1.1   (statt emitter: Wärmeabgabe-Exponent selbst setzen, FBH 1.1, Heizkörper ca. 1.3)
  *            heizgrenze: legacy   (altes Verhalten bis 3.3.0: eine Heizgrenze für Gebäude und WP)
  */
-const WPS_VERSION = "3.10.0-beta.4";
+const WPS_VERSION = "3.10.0-beta.5";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -977,9 +977,12 @@ class WpSimulatorCard extends HTMLElement {
       maxKw = Math.max(maxKw, d.load, d.cap, d.min, d.cop || 0);
       data.push(d);
     }
-    const yMax = Math.ceil(maxKw / 2) * 2;
+    /* Rechte Achse in 4 Schritten, damit ihre Werte auf den Gitterlinien der Vorlauf-Achse (10–50 °C) liegen */
+    const stepR = maxKw <= 8 ? 2 : maxKw <= 12 ? 3 : Math.ceil(maxKw / 8) * 2;
+    const yMax = 4 * stepR;
     const x = (v) => M.l + ((v - xMin) / (xMax - xMin)) * iw;
-    const yL = (v) => M.t + ih - ((wpsClamp(v, 10, 60) - 10) / 50) * ih;
+    /* Vorlauf-Achse 10–50 °C (seit 3.10.0-beta.5, vorher bis 60 °C): bei Fußbodenheizung kommt man nicht darüber */
+    const yL = (v) => M.t + ih - ((wpsClamp(v, 10, 50) - 10) / 40) * ih;
     const yR = (v) => M.t + ih - (v / yMax) * ih;
     this._cx = { x, yL, yR, xMin, xMax, iw };
 
@@ -1007,11 +1010,10 @@ class WpSimulatorCard extends HTMLElement {
     const ln = (k, attrs, d) => (h[k] ? "" : `<path fill="none" stroke="${WPS_COL[k]}" ${attrs} d="${d}"/>`);
     let g = `<g class="grid">`;
     for (let t = Math.ceil(xMin / 5) * 5; t <= 20; t += 5) g += `<line x1="${x(t)}" x2="${x(t)}" y1="${M.t}" y2="${M.t + ih}"/>`;
-    for (let v = 10; v <= 60; v += 10) g += `<line x1="${M.l}" x2="${M.l + iw}" y1="${yL(v)}" y2="${yL(v)}"/>`;
+    for (let v = 10; v <= 50; v += 10) g += `<line x1="${M.l}" x2="${M.l + iw}" y1="${yL(v)}" y2="${yL(v)}"/>`;
     g += `</g><g class="ax"><line x1="${M.l}" x2="${M.l + iw}" y1="${M.t + ih}" y2="${M.t + ih}"/>`;
     for (let t = Math.ceil(xMin / 5) * 5; t <= 20; t += 5) g += `<text x="${x(t)}" y="${M.t + ih + 17}" text-anchor="middle">${t}°</text>`;
-    for (let v = 10; v <= 60; v += 10) g += `<text x="${M.l - 8}" y="${yL(v) + 4}" text-anchor="end">${v}</text>`;
-    const stepR = yMax > 12 ? 4 : 2;
+    for (let v = 10; v <= 50; v += 10) g += `<text x="${M.l - 8}" y="${yL(v) + 4}" text-anchor="end">${v}</text>`;
     for (let v = 0; v <= yMax; v += stepR) g += `<text x="${M.l + iw + 8}" y="${yR(v) + 4}">${v}</text>`;
     g += `</g>
       <text class="axt" x="${M.l + iw / 2}" y="${H - 4}" text-anchor="middle">Außentemperatur (°C)</text>
