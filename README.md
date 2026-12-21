@@ -50,6 +50,19 @@ defaults:
 
 Bei hohen Vorlauftemperaturen zusätzlich den Regler „Zusätzlicher COP-Abfall über 35 °C“ nutzen (siehe unten). Die COP-Berechnung selbst hängt nur vom Vorlauf ab, nicht von der Art der Heizflächen.
 
+**Gemessener Bezugspunkt der Heizflächen (optional):** Ohne Angabe legt der Rechner die Heizflächen so fest, dass der eingestellte Vorlauf bei NAT die Heizlast genau deckt. Bei NAT steht dann immer „benötigt = eingestellt“, eine Reserve oder ein Mangel ist dort nicht zu sehen. Mit `bezugspunkt` werden die Heizflächen an einem echten Betriebspunkt deiner Anlage festgelegt, z. B. dem Mittel über ein paar gleichmäßige Heiztage:
+
+```yaml
+type: custom:wp-simulator-card
+bezugspunkt:
+  q: 1.68    # abgegebene Wärme Heizen in kW (Tageswärme ÷ 24)
+  vl: 27.6   # Vorlauf-Soll im Zeitraum in °C (der Soll, nicht der Vorlauf hinter dem Puffer – so ist der Pufferverlust mit drin)
+  ti: 22.1   # mittlere Raumtemperatur im Zeitraum in °C
+  ta: 3.8    # mittlere Außentemperatur, nur zur Anzeige
+```
+
+Der benötigte Vorlauf hängt dann nicht mehr von der eingestellten Heizkurve ab. Liegt „Vorlauf eingestellt“ bei NAT über „Vorlauf benötigt“, hat die Kurve Reserve.
+
 Die Einstellungen der Wärmepumpe (Fußpunkt, Auslegungstemperatur, Raumsoll, Spreizung, Pumpendruck usw.) holt die Schaltfläche **Aus EMS-ESP laden** direkt aus der Anlage. Ebenso übernimmt die Karte die gedämpfte Außentemperatur live.
 
 ### Live-Werte und Bedienung

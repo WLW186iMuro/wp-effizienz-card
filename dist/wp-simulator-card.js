@@ -9,8 +9,10 @@
  *            emitter: floor | mixed | radiator   (Heizflächen: Fußbodenheizung = Standard, gemischt, Heizkörper)
  *            emitter_exponent: 1.1   (statt emitter: Wärmeabgabe-Exponent selbst setzen, FBH 1.1, Heizkörper ca. 1.3)
  *            heizgrenze: legacy   (altes Verhalten bis 3.3.0: eine Heizgrenze für Gebäude und WP)
+ *            bezugspunkt: { q: 1.68, vl: 27.6, ti: 22.1, ta: 3.8 }   (gemessener Betriebspunkt für die Heizflächen statt NAT:
+ *                         Wärme Heizen in kW, Vorlauf-Soll in °C, Raumtemperatur in °C, Außentemperatur nur zur Anzeige)
  */
-const WPS_VERSION = "3.10.0-beta.5";
+const WPS_VERSION = "3.10.0-beta.6";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -333,14 +335,24 @@ function wpsTempColor(t) {
   return `rgb(${a.map((c, i) => Math.round(c + (b[i] - c) * f)).join(",")})`;
 }
 
-/* Wärmeabgabe der Fußbodenheizung: Bezugspunkt = Vorlauf der Anlage bei NAT deckt genau die Heizlast.
+/* Wärmeabgabe der Heizflächen. Bezugspunkt ohne Konfiguration: der Vorlauf der Anlage bei NAT deckt genau die Heizlast
+   (dann zeigt der Rechner bei NAT immer „benötigt = eingestellt“). Mit bezugspunkt: { q, vl, ti } in der Kartenkonfiguration
+   wird die Heizfläche an einem gemessenen Betriebspunkt festgelegt (Wärme q in kW bei Vorlauf-Soll vl und Raumtemperatur ti);
+   dann ist der benötigte Vorlauf bei NAT unabhängig von der Heizkurve und eine Reserve oder ein Mangel wird sichtbar.
    Ist der Heizbetrieb der WP aus (über ihrer Heizgrenze), geben die Heizflächen nichts ab. */
 function wpsFbh(p, ref, Ta) {
   const cp = WPS_C.cp;
   const mHref = (ref.flow150 / 3600) * Math.sqrt(Math.max(20, ref.pressure) / WPS_C.DP_REF);
-  const Qd = Math.max(0.1, p.loadKw) * 1000;
-  const TmD = ref.vlNat - Qd / (2 * mHref * cp);           /* mittlere Wassertemperatur am Auslegungspunkt */
-  const dD = Math.max(1, TmD - p.ti);
+  let Qd, dD;
+  if (ref.meas) {
+    Qd = ref.meas.q * 1000;
+    const TmR = ref.meas.vl - Qd / (2 * mHref * cp);        /* mittlere Wassertemperatur am gemessenen Punkt */
+    dD = Math.max(0.5, TmR - ref.meas.ti);
+  } else {
+    Qd = Math.max(0.1, p.loadKw) * 1000;
+    const TmD = ref.vlNat - Qd / (2 * mHref * cp);         /* mittlere Wassertemperatur am Auslegungspunkt */
+    dD = Math.max(1, TmD - p.ti);
+  }
   const Q = wpsLoadW(Ta, p);
   const on = wpsHeatOn(Ta, p);
   const mH = (p.flow150 / 3600) * Math.sqrt(Math.max(20, p.pressure) / WPS_C.DP_REF);
@@ -504,6 +516,11 @@ class WpSimulatorCard extends HTMLElement {
     const emN = WPS_EMITTERS[em] ?? (/heiz|rad/.test(em) ? WPS_EMITTERS.radiator : /misch|mix/.test(em) ? WPS_EMITTERS.mixed : WPS_EMITTERS.floor);
     const emCustom = parseFloat(this._config.emitter_exponent);
     WPS_C.EMIT_N = emCustom > 0.5 && emCustom < 2.5 ? emCustom : emN;
+    /* Gemessener Bezugspunkt der Heizflächen (optional) */
+    const bp = this._config.bezugspunkt || {};
+    const bq = parseFloat(bp.q), bv = parseFloat(bp.vl), bt = parseFloat(bp.ti), ba = parseFloat(bp.ta);
+    this._meas = bq > 0 && bv > 15 && bv < 75 && bt > 10 && bt < 30 && bv > bt
+      ? { q: bq, vl: bv, ti: bt, ta: isFinite(ba) ? ba : null } : null;
     this._ent = Object.assign({}, WPS_ENTITIES, this._config.entities || {});
     /* Regler: eingebaut, optional überschrieben durch controls: { key: { min, max, step } } */
     const ov = this._config.controls || {};
@@ -624,10 +641,10 @@ class WpSimulatorCard extends HTMLElement {
     if (a.nat !== null && a.nat !== undefined) pp.nat = a.nat;
     return pp;
   }
-  /* Referenz: Vorlauf der Anlage (inkl. Raumsoll und Temperaturanhebung) bei NAT */
+  /* Referenz: Vorlauf der Anlage (inkl. Raumsoll und Temperaturanhebung) bei NAT, oder der gemessene Bezugspunkt */
   _ref() {
     const pp = this._plantParams(), a = this._plant(), d = this._defaults;
-    return { vlNat: wpsFlowTarget(pp.nat, pp), pressure: a.pressure ?? d.pressure, flow150: this._p.flow150 };
+    return { vlNat: wpsFlowTarget(pp.nat, pp), pressure: a.pressure ?? d.pressure, flow150: this._p.flow150, meas: this._meas || null };
   }
 
   _heating() { return /heiz/i.test(String((this._st("activity") || {}).state || "")); }
@@ -746,6 +763,10 @@ class WpSimulatorCard extends HTMLElement {
     const limNote = WPS_C.SPLIT
       ? `Heizgrenzen: „Aus EMS-ESP laden“ setzt beide auf die Sommertemperatur der Anlage. „Heizgrenze Gebäude“ legt fest, bis zu welcher Außentemperatur das Haus Wärme braucht (Heizlastlinie). „Heizgrenze WP“ ist die Einstellung der Anlage: ab dieser Außentemperatur ist der Heizbetrieb aus; sie ändert den COP bei tieferen Temperaturen nicht. Altes Verhalten (eine gemeinsame Heizgrenze): in der Kartenkonfiguration heizgrenze: legacy eintragen.`
       : `Heizgrenze: altes Verhalten (heizgrenze: legacy) – die Heizgrenze bestimmt zugleich die Heizlastlinie des Gebäudes.`;
+    const m = this._meas, fx = (v, n) => wpsFmt(v, n);
+    const refNote = m
+      ? `Heizflächen-Bezugspunkt (gemessen, Kartenkonfiguration bezugspunkt): ${fx(m.q, 2)} kW bei Vorlauf-Soll ${fx(m.vl, 1)} °C und Raumtemperatur ${fx(m.ti, 1)} °C${m.ta !== null ? ` (Außentemperatur ${fx(m.ta, 1)} °C)` : ""}. Der benötigte Vorlauf hängt damit nicht von der eingestellten Heizkurve ab; bei NAT zeigt der Vergleich mit „Vorlauf eingestellt“ die echte Reserve. Den Vorlauf-Soll des Zeitraums eintragen (nicht den Vorlauf hinter dem Puffer), dann ist der Verlust über den Pendelpuffer mit drin.`
+      : `Heizflächen-Bezugspunkt: Vorlauf der Anlage bei NAT (Standard). Damit ist bei NAT „benötigt“ immer gleich „eingestellt“; eine Reserve wird erst mit einem gemessenen Bezugspunkt sichtbar (Kartenkonfiguration bezugspunkt: { q, vl, ti }).`;
 
     this.shadowRoot.innerHTML = `<style>${WPS_CSS}</style>
     <ha-card>
@@ -806,7 +827,7 @@ class WpSimulatorCard extends HTMLElement {
           ${limNote}
           PC1-Durchfluss: gemessen von EMS-ESP beim Pumpensolldruck der Anlage (wird laufend übernommen, solange PC1 läuft). Stellst du im Rechner einen anderen Pumpensolldruck ein, wird der Durchfluss mit der Wurzel-Regel umgerechnet (Durchfluss ~ √Druck).
           Heizkurve: Gerade durch Fußpunkt und Auslegung, parallel verschoben durch Raumsoll und Temperaturanhebung (an deiner Anlage gemessen), nach unten begrenzt durch die Min. Vorlauftemperatur. EMS-ESP meldet den Vorlauf-Soll nur in ganzen Grad.
-          „Raumtemperatur (real gewünscht)“ gilt nur für die Wärmeabgabe der Heizflächen; sie wird so gerechnet, dass der Vorlauf der Anlage bei NAT genau die Heizlast deckt. Heizflächen: Standard ist Fußbodenheizung; für Heizkörper oder gemischte Anlagen in der Kartenkonfiguration <i>emitter: radiator</i> bzw. <i>emitter: mixed</i> eintragen (Exponent der Wärmeabgabe 1,3 bzw. 1,2 statt 1,1).
+          „Raumtemperatur (real gewünscht)“ gilt nur für die Wärmeabgabe der Heizflächen. ${refNote} Heizflächen: Standard ist Fußbodenheizung; für Heizkörper oder gemischte Anlagen in der Kartenkonfiguration <i>emitter: radiator</i> bzw. <i>emitter: mixed</i> eintragen (Exponent der Wärmeabgabe 1,3 bzw. 1,2 statt 1,1).
           Die Außentemperatur folgt der gedämpften Außentemperatur aus EMS-ESP; verschiebst du den Regler, bleibt dein Wert bis „Aus EMS-ESP laden“.
           PC0-Mindestmodulation: Die Simulation nimmt den Regler, der zur eingestellten Außentemperatur passt (fett, der andere ist ausgegraut). Den Live-Wert aus EMS-ESP übernimmt die Karte im Heizbetrieb in den Regler, der zur echten Lufttemperatur TL2 passt (unter 4 °C bzw. ab 5 °C; dazwischen schaltet die WP um, dort wird nichts übernommen).
           PC0-Durchfluss: im Heizbetrieb bei aktueller Außentemperatur aus der Live-Modulation der Pumpe, sonst aus dem Regler; Formel im Heizbetrieb: 17,0 × % (Durchfluss proportional zur Drehzahl), z. B. 510 l/h bei 30 %, 595 l/h bei 35 %, 680 l/h bei 40 %, 765 l/h bei 45 %, 850 l/h bei 50 % (Stand 18.12.2026).
