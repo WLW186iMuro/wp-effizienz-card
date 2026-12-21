@@ -12,7 +12,7 @@
  *            bezugspunkt: { q: 1.68, vl: 27.6, ti: 22.1, ta: 3.8 }   (gemessener Betriebspunkt für die Heizflächen statt NAT:
  *                         Wärme Heizen in kW, Vorlauf-Soll in °C, Raumtemperatur in °C, Außentemperatur nur zur Anzeige)
  */
-const WPS_VERSION = "3.11.0-beta.1";
+const WPS_VERSION = "3.11.0";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
