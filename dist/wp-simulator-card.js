@@ -12,7 +12,7 @@
  *            bezugspunkt: { q: 1.68, vl: 27.6, ti: 22.1, ta: 3.8 }   (gemessener Betriebspunkt für die Heizflächen statt NAT:
  *                         Wärme Heizen in kW, Vorlauf-Soll in °C, Raumtemperatur in °C, Außentemperatur nur zur Anzeige)
  */
-const WPS_VERSION = "3.11.0";
+const WPS_VERSION = "3.11.1";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -1166,8 +1166,12 @@ class WpSimulatorCard extends HTMLElement {
     this._txt(this._$("k-q"), `${wpsFmt(s.Q / 1000, 2)} kW`);
     this._txt(this._$("k-p"), `${wpsFmt(s.pel / 1000, 2)} kW`);
     const hq = this._num("hppower"), he = this._num("hpcurrpower");
-    this._txt(this._$("k-meas"), hq !== null && he !== null && he > 0 && hq > 0
-      ? `${wpsFmt(hq, 1)} kW Wärme / ${wpsFmt(he, 0)} W el. (COP ≈ ${wpsFmt((hq * 1000) / he, 1)})` : "–");
+    /* Messwert nur im Heizbetrieb mit dem Rechner vergleichen; bei Warmwasser oder Abtauen nur den Betriebszustand zeigen */
+    const act = String((this._st("activity") || {}).state || "").trim();
+    const running = hq !== null && he !== null && he > 0 && hq > 0;
+    this._txt(this._$("k-meas"), running && this._heating()
+      ? `${wpsFmt(hq, 1)} kW Wärme / ${wpsFmt(he, 0)} W el. (COP ≈ ${wpsFmt((hq * 1000) / he, 1)})`
+      : running && act ? `${act} läuft – kein Vergleich` : "–");
     const dayNow = (s.pel * 24) / 1000, dayPlant = (a.pel * 24) / 1000;
     this._txt(this._$("k-day"), off ? "–" : `${wpsFmt(dayNow, 1)} kWh` +
       (a.Q > 0 && Math.abs(dayNow - dayPlant) > 0.05 ? ` (Anlage ${wpsFmt(dayPlant, 1)})` : ""));
