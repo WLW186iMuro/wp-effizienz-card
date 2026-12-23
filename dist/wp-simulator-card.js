@@ -12,7 +12,7 @@
  *            bezugspunkt: { q: 1.68, vl: 27.6, ti: 22.1, ta: 3.8 }   (gemessener Betriebspunkt für die Heizflächen statt NAT:
  *                         Wärme Heizen in kW, Vorlauf-Soll in °C, Raumtemperatur in °C, Außentemperatur nur zur Anzeige)
  */
-const WPS_VERSION = "3.11.1";
+const WPS_VERSION = "3.11.2-beta.1";
 /* Stand der gespeicherten Reglerwerte. Nur erhöhen, wenn die Karte die Anlagenwerte neu aus EMS-ESP laden soll. */
 const WPS_STORE_V = "3.2.1";
 
@@ -23,12 +23,14 @@ const WPS_PROFILES = {
                   "7": [7.97, 3.07, 2.84, 4.85, 7.45], "15": [9.9, 0], "20": [10.0, 0] },
             /* Mindestleistung: von -4 bis +14 °C an der Anlage gemessen (Stundenmittel bei kleinster Kompressordrehzahl, Vorlauf ca. 27,5 °C,
                01.11.–21.12.2026). Die kleinste Drehzahl hängt von der Lufttemperatur ab: ca. 25 % unter 0 °C, 20 % von 0 bis 4 °C,
-               14–15 % ab 5 °C – daher die Stufen bei -1/0 und 4/5 °C. Unter -4 °C und über +14 °C: Datenblatt (Bild 9). */
-            min: { "-20": 2.0, "-15": 1.3, "-10": 1.55, "-7": 1.75, "-4": 2.13, "-1": 2.22, "0": 1.7, "1": 1.77, "2": 1.82, "3": 1.85, "4": 1.85,
+               14–15 % ab 5 °C – daher die Stufen bei -1/0 und 4/5 °C.
+               -7 bis -15 °C: geschätzt, nicht gemessen – Verlauf bei 25 % Drehzahl fortgesetzt (ca. 0,04 kW je K, gemessen von -5 bis +3 °C),
+               weil Bild 9 (1,75/1,55/1,3 kW) bei -4 °C schon ca. 0,3 kW unter der Messung liegt. -20 und +20 °C: Datenblatt (Bild 9). */
+            min: { "-20": 2.0, "-15": 1.7, "-10": 1.9, "-7": 2.0, "-4": 2.13, "-1": 2.22, "0": 1.7, "1": 1.77, "2": 1.82, "3": 1.85, "4": 1.85,
                    "5": 1.45, "6": 1.49, "7": 1.54, "8": 1.56, "9": 1.59, "10": 1.64, "11": 1.69, "14": 1.7, "20": 2.2 },
             q45: [4.75, 5.2, 6.0, 5.7, 7.05, 7.8, 9.05, 10.0], q55: [3.6, 5.05, 5.25, 5.05, 5.7, 7.5, 8.55, 8.9],
-            /* m45/m55 bei 2, 7 und 15 °C im selben Verhältnis wie die gemessene Mindestleistung W35 angepasst */
-            m45: [1.8, 1.1, 1.4, 1.6, 1.67, 1.31, 1.65, 2.1], m55: [1.7, 1.05, 1.3, 1.45, 1.53, 1.22, 1.52, 2.0],
+            /* m45/m55 von -15 bis +15 °C im selben Verhältnis wie die Mindestleistung W35 angepasst */
+            m45: [1.8, 1.44, 1.72, 1.83, 1.67, 1.31, 1.65, 2.1], m55: [1.7, 1.37, 1.59, 1.66, 1.53, 1.22, 1.52, 2.0],
             el: [300, 2510, 0.1195], cop: [0.56, 0.008, 0.015], cslope: -0.0013, as: 0.8 },
   /* Weitere Größen: Werte aus Planungsunterlage Tabelle 8.3.1 (Max. Heizleistung/COP bei -7, +2, +7 °C, W55 bei +7 °C, Teillast-Nennpunkte)
      und Röckls Simulator (-10 °C). Die Punkte bei -20, -15, +15 und +20 °C sowie die Mindestleistung stammen aus Bild 9 (abgelesen, ±0,1 kW):
